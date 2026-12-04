@@ -55,14 +55,22 @@ pub fn hover_bar(ix: &Index<'_>) -> Found<HoverBar> {
       return Err("hover bar locator is x86-64 only".to_owned());
    }
 
-   let inner = ix
+   let pairs = ix
       .literal(b"bar-text-{}-{}")
-      .one("hover bar button inner")?;
-
-   let make_button = inner
-      .callers()
-      .filter(|caller| caller.size() <= 0x100 && caller.callers().iter().count() >= 4)
-      .one("hover bar button wrapper")?;
+      .iter()
+      .filter_map(|candidate| {
+         let wrapper = candidate
+            .callers()
+            .filter(|caller| caller.size() <= 0x100 && caller.callers().iter().count() >= 4)
+            .one("hover bar button wrapper")
+            .ok()?;
+         Some((*candidate, wrapper))
+      })
+      .collect::<Vec<_>>();
+   let [(inner, make_button)] = pairs.as_slice() else {
+      return Err(format!("hover bar button inner/wrapper pairs: {}", pairs.len()));
+   };
+   let (inner, make_button) = (*inner, *make_button);
 
    let more_button = make_button
       .callers()
