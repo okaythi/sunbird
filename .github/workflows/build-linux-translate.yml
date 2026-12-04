@@ -3,6 +3,7 @@ name: Build Linux Loader & Translate Plugin
 on:
   push:
     branches:
+      - main
       - feat/translate-hover-button
   workflow_dispatch:
 
