@@ -35,6 +35,7 @@ mod gpui_theme;
 mod headers;
 mod health;
 mod holds;
+mod hover_bar;
 mod icons;
 mod js;
 mod located;
@@ -359,6 +360,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    health::record("notices", health::Kind::Feature, modal.clone());
    critical("modal", modal);
    feature("context_menu", || context_menu::install(&image, &ix));
+   feature("hover_bar", || hover_bar::install(&image, &ix));
    feature("double_click", || double_click::pane::install(&ix));
    feature("client_commands", || client_commands::install(&image, &ix));
    let header = X86_CODE.then(|| headers::locate(&image, &ix));
@@ -1373,6 +1375,14 @@ impl Platform for Desktop {
 
    fn action_removed(&self, action: &WasmAction) {
       context_menu::wasm_removed(action.id);
+   }
+
+   fn hover_action_added(&self, action: &WasmAction) -> Result<(), UiRefusal> {
+      hover_bar::wasm_added(action)
+   }
+
+   fn hover_action_removed(&self, action: &WasmAction) {
+      hover_bar::wasm_removed(action.id);
    }
 
    fn decorator_added(&self, decorator: &WasmDecorator) {

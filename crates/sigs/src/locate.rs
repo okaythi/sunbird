@@ -36,6 +36,8 @@ pub mod gateway;
 #[cfg(desktop_locators)]
 pub mod header;
 #[cfg(desktop_locators)]
+pub mod hover_bar;
+#[cfg(desktop_locators)]
 pub mod http;
 #[cfg(desktop_locators)]
 pub mod image;

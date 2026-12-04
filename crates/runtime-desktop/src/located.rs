@@ -80,6 +80,10 @@ use phoenix_sigs::{
          self,
          GpuiLayout,
       },
+      hover_bar::{
+         self,
+         HoverBar,
+      },
       mana_theme::{
          self,
          ManaTheme,
@@ -253,6 +257,8 @@ pub static MESSAGE_CONTEXT_MENU: Locator<MessageMenu> =
    Locator::new("menu::message_context_menu", |ix| {
       menu::message_context_menu(ix)
    });
+pub static HOVER_BAR: Locator<HoverBar> =
+   Locator::new("hover_bar::hover_bar", |ix| hover_bar::hover_bar(ix));
 pub static DM_ROW: Locator<DmRow> = Locator::new("rows::dm_row", |ix| rows::dm_row(ix));
 #[cfg(target_os = "linux")]
 pub static PRIMARY_DISPLAY: Locator<locate::LinuxPrimaryDisplay> =
@@ -350,6 +356,8 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &SERVER_TOOLTIP,
       #[cfg(x86_desktop)]
       &MESSAGE_ROW,
+      #[cfg(x86_desktop)]
+      &HOVER_BAR,
       // Reads the server list entry's body, which `server_list` hooks.
       &FOLDER_GRID,
    ];

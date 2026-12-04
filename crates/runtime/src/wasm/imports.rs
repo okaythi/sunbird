@@ -2252,6 +2252,14 @@ impl ui::Host for Guest {
       self.add_action(tag, action)
    }
 
+   fn add_message_hover_action(
+      &mut self,
+      tag: u32,
+      action: ui::MessageAction,
+   ) -> Result<Resource<crate::wasm::actions::Action>, ui::UiError> {
+      self.add_hover_action(tag, action)
+   }
+
    fn current_place(&mut self) -> Place {
       place_here()
    }

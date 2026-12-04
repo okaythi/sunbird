@@ -1,6 +1,9 @@
 use std::{
    cell::RefCell,
-   collections::HashMap,
+   collections::{
+      HashMap,
+      HashSet,
+   },
 };
 
 use sunbird::plugin::{
@@ -19,6 +22,7 @@ use sunbird::plugin::{
       Level,
       write,
    },
+   types::Icon,
    ui::{
       Action,
       Choice as UiChoice,
@@ -27,6 +31,7 @@ use sunbird::plugin::{
       Piece,
       Rendered,
       add_message_action,
+      add_message_hover_action,
       decorate,
    },
 };
@@ -46,6 +51,16 @@ enum Service {
       label = "Kagi, best quality (about 10x the usage)"
    )]
    KagiBest,
+}
+
+impl Service {
+   const fn key(self) -> &'static str {
+      match self {
+         Self::Google => "google",
+         Self::Kagi => "kagi",
+         Self::KagiBest => "kagi-best",
+      }
+   }
 }
 
 #[derive(sunbird_sdk::Settings)]
@@ -131,10 +146,14 @@ struct Translation {
 
 thread_local! {
    static NOTES: RefCell<Vec<(u64, String)>> = const { RefCell::new(Vec::new()) };
+   static CACHE: RefCell<Vec<(u64, String, String)>> = const { RefCell::new(Vec::new()) };
+   static IN_FLIGHT: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
+   static CANCELLED: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
    static LANGUAGE_NAMES: RefCell<Option<HashMap<String, String>>> = const { RefCell::new(None) };
    static DECORATOR: RefCell<Option<Decorator>> = const { RefCell::new(None) };
    static HOOKS: RefCell<Option<Subscription>> = const { RefCell::new(None) };
    static ACTION: RefCell<Option<Action>> = const { RefCell::new(None) };
+   static HOVER_ACTION: RefCell<Option<Action>> = const { RefCell::new(None) };
 }
 
 fn base_language(code: &str) -> String {
@@ -169,8 +188,14 @@ async fn language_names() -> HashMap<String, String> {
 }
 
 async fn language_name(code: &str) -> String {
+   if code.is_empty() {
+      return String::new();
+   }
    let map = language_names().await;
-   map.get(code).cloned().unwrap_or_else(|| code.to_owned())
+   map.get(code)
+      .or_else(|| map.get(&base_language(code)))
+      .cloned()
+      .unwrap_or_else(|| code.to_owned())
 }
 
 async fn google(text: &str, target: &str) -> Result<Translation, String> {
@@ -304,6 +329,14 @@ fn url_encode(value: &str) -> String {
    out
 }
 
+fn invalidate(id: u64) {
+   DECORATOR.with_borrow(|slot| {
+      if let Some(decorator) = slot.as_ref() {
+         decorator.invalidate(Some(id));
+      }
+   });
+}
+
 fn show_under(id: u64, text: String) {
    NOTES.with_borrow_mut(|notes| {
       notes.retain(|(key, _)| *key != id);
@@ -312,42 +345,129 @@ fn show_under(id: u64, text: String) {
          notes.remove(0);
       }
    });
-   DECORATOR.with_borrow(|slot| {
-      if let Some(decorator) = slot.as_ref() {
-         decorator.invalidate(Some(id));
+   invalidate(id);
+}
+
+fn hide_under(id: u64) -> bool {
+   let removed = NOTES.with_borrow_mut(|notes| {
+      let before = notes.len();
+      notes.retain(|(key, _)| *key != id);
+      notes.len() != before
+   });
+   if removed {
+      invalidate(id);
+   }
+   removed
+}
+
+fn cache_key(service: Service, target: &str, content: &str) -> String {
+   format!("{}:{target}:{content}", service.key())
+}
+
+fn cached_for(id: u64, key: &str) -> Option<String> {
+   CACHE.with_borrow(|cache| {
+      cache
+         .iter()
+         .find(|(cid, ckey, _)| *cid == id && ckey == key)
+         .map(|(_, _, rendered)| rendered.clone())
+   })
+}
+
+fn remember(id: u64, key: String, rendered: String) {
+   CACHE.with_borrow_mut(|cache| {
+      cache.retain(|(cid, _, _)| *cid != id);
+      cache.push((id, key, rendered));
+      if cache.len() > MAX_NOTES {
+         cache.remove(0);
       }
    });
 }
 
 async fn translate_message(id: u64, content: &str, quiet: bool) {
-   if content.trim().is_empty() {
+   let trimmed = content.trim();
+   if trimmed.is_empty() {
       return;
    }
    let options = Options::load();
    let target = options.target.trim();
    let target = if target.is_empty() { "en" } else { target };
-   let translation =
-      match translate(content.trim(), target, options.service, &options.kagi_token).await {
-         Ok(translation) => translation,
-         Err(err) => {
-            if !quiet {
-               show_under(id, format!("Translation failed: {err}"));
-            } else {
-               write(Level::Warn, &format!("translating {id}: {err}"));
-            }
-            return;
-         },
-      };
+   let key = cache_key(options.service, target, trimmed);
+
+   if !quiet {
+      if let Some(cached) = cached_for(id, &key) {
+         show_under(id, cached);
+         return;
+      }
+      if IN_FLIGHT.with_borrow(|set| set.contains(&id)) {
+         CANCELLED.with_borrow_mut(|set| {
+            set.remove(&id);
+         });
+         show_under(id, "Translating...".to_owned());
+         return;
+      }
+      IN_FLIGHT.with_borrow_mut(|set| {
+         set.insert(id);
+      });
+      CANCELLED.with_borrow_mut(|set| {
+         set.remove(&id);
+      });
+      show_under(id, "Translating...".to_owned());
+   }
+
+   let result = translate(trimmed, target, options.service, &options.kagi_token).await;
+
+   let cancelled = if !quiet {
+      IN_FLIGHT.with_borrow_mut(|set| {
+         set.remove(&id);
+      });
+      CANCELLED.with_borrow_mut(|set| set.remove(&id))
+   } else {
+      false
+   };
+
+   let translation = match result {
+      Ok(translation) => translation,
+      Err(err) => {
+         if !quiet && !cancelled {
+            show_under(id, format!("Translation failed: {err}"));
+         } else if quiet {
+            write(Level::Warn, &format!("translating {id}: {err}"));
+         }
+         return;
+      },
+   };
+
+   let from_label = if translation.label.trim().is_empty() {
+      language_name(&translation.from).await
+   } else {
+      translation.label.trim().to_owned()
+   };
+   let to_label = language_name(target).await;
+
    if base_language(&translation.from) == base_language(target)
-      || translation.text.trim() == content.trim()
+      || translation.text.trim() == trimmed
    {
-      if !quiet {
-         let name = language_name(&base_language(target)).await;
-         show_under(id, format!("Already in {name}"));
+      if !quiet && !cancelled {
+         let note = if !from_label.is_empty() && from_label != to_label {
+            format!("Already in {to_label} (detected: {from_label})")
+         } else {
+            format!("Already in {to_label}")
+         };
+         show_under(id, note);
       }
       return;
    }
-   show_under(id, format!("{} ({})", translation.text, translation.label));
+
+   let footer = if from_label.is_empty() {
+      format!("Translated to {to_label}")
+   } else {
+      format!("Translated from {from_label} \u{2192} {to_label}")
+   };
+   let rendered = format!("{}\n{footer}", translation.text);
+   remember(id, key, rendered.clone());
+   if !cancelled {
+      show_under(id, rendered);
+   }
 }
 
 struct Translate;
@@ -355,8 +475,8 @@ struct Translate;
 #[sunbird_sdk::plugin(
    settings: Options,
    grants: [gateway, http],
-   description: "Translates messages from the message menu, or every message in selected channels, using Kagi or Google",
-   version: "0.3.1",
+   description: "Translates messages from the hover bar or message menu, or every message in selected channels, using Kagi or Google",
+   version: "0.4.0",
    author: "amaanq",
 )]
 impl Plugin for Translate {
@@ -367,19 +487,22 @@ impl Plugin for Translate {
          author:  None,
       })?;
       let decorator = decorate(0, Decoration::MessageContent.name(), 0)?;
-      let action = add_message_action(0, &MessageAction {
+      let spec = MessageAction {
          row:         UiChoice {
             label:  "Translate".to_owned(),
-            icon:   None,
+            icon:   Some(Icon::Mana("Language".to_owned())),
             danger: false,
          },
          priority:    0,
          conditional: true,
          children:    vec![],
-      })?;
+      };
+      let action = add_message_action(0, &spec)?;
+      let hover = add_message_hover_action(0, &spec).ok();
       DECORATOR.set(Some(decorator));
       HOOKS.set(Some(subscription));
       ACTION.set(Some(action));
+      HOVER_ACTION.set(hover);
       Ok(())
    }
 
@@ -420,6 +543,14 @@ impl Plugin for Translate {
       let Some(id) = message.id() else {
          return;
       };
+      if hide_under(id) {
+         if IN_FLIGHT.with_borrow(|set| set.contains(&id)) {
+            CANCELLED.with_borrow_mut(|set| {
+               set.insert(id);
+            });
+         }
+         return;
+      }
       let content = message.content().unwrap_or_default();
       translate_message(id, &content, false).await;
    }

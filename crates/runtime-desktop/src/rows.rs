@@ -31,7 +31,10 @@ static LIVE: LazyLock<RwLock<BoundedCache<Seen>>> =
 ///
 /// `message` points to the live `Message` the row renders, for the call.
 pub unsafe fn rendering(message: *const u8, id: u64) {
-   if !crate::accessories::active() && !crate::members::HEADERS.active() {
+   if !crate::accessories::active()
+      && !crate::members::HEADERS.active()
+      && !crate::hover_bar::active()
+   {
       return;
    }
    let at = message.addr();
@@ -47,6 +50,7 @@ pub unsafe fn rendering(message: *const u8, id: u64) {
       .unwrap_or_else(PoisonError::into_inner)
       .insert(id, (at, json.clone()));
    crate::headers::rendered(id, json.as_deref());
+   crate::hover_bar::rendered(id);
 }
 
 /// The JSON of message `id` as its row last rendered it.

@@ -229,6 +229,9 @@ interface ui {
    /// Draws in the place named `where`, like `message-content`, which the SDK's `Decoration` names.
    decorate: func(tag: u32, where: string, priority: s32) -> result<decorator, ui-error>;
    add-message-action: func(tag: u32, action: message-action) -> result<action, ui-error>;
+   /// A button in the message hover quick-action bar, ahead of More. Desktop only. Pressing it
+   /// calls `ui-handler.on-message-action` with `child: none`.
+   add-message-hover-action: func(tag: u32, action: message-action) -> result<action, ui-error>;
    add-profile-tab: func(tag: u32, title: string, priority: s32) -> result<profile-tab, ui-error>;
    /// A section headed `title` on phone profiles, drawn through `ui-handler.render` per user id.
    /// Desktop draws none.

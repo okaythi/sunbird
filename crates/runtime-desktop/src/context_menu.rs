@@ -394,7 +394,7 @@ unsafe extern "C" fn menu_action_callback(
 
 /// Message `message_id` as the menu or Phoenix's cache has it, or only its
 /// ids when neither does.
-fn message_json(message_id: u64, channel_id: u64) -> String {
+pub(crate) fn message_json(message_id: u64, channel_id: u64) -> String {
    menu_message(message_id)
       .or_else(|| crate::rows::json(message_id).map(|json| json.to_string()))
       .unwrap_or_else(|| {

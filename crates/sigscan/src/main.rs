@@ -569,6 +569,28 @@ fn check(
             "message json",
             locate::message::message_writer(ix).map(|found| format!("{found:x?}")),
          );
+         if matches!(ix.isa, Isa::X86_64 { .. }) {
+            report(
+               "hover bar",
+               locate::hover_bar::hover_bar(ix).map(|hb| {
+                  format!(
+                     "more {}, make {}, push {}, dispatch {}, downcast {}, outer {:#x}, click \
+                      {:#x} (+{:#x}), bounds {:#x} (+{:#x}), mid +{:#x}",
+                     at(hb.more_button),
+                     at(hb.make_button),
+                     at(hb.push_child),
+                     at(hb.dispatch_msg),
+                     at(hb.downcast_msg),
+                     hb.outer_tag,
+                     hb.click_tag,
+                     hb.click_action_offset,
+                     hb.bounds_click_tag,
+                     hb.bounds_action_offset,
+                     hb.msg_id_offset,
+                  )
+               }),
+            );
+         }
          report(
             "access enforced",
             phoenix_sigs::locate::access_enforced(ix).map(|func| at(func.start)),

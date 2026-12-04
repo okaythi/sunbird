@@ -741,6 +741,12 @@ pub trait Platform: Sync {
 
    fn action_removed(&self, _action: &WasmAction) {}
 
+   fn hover_action_added(&self, _action: &WasmAction) -> Result<(), UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
+
+   fn hover_action_removed(&self, _action: &WasmAction) {}
+
    fn decorator_added(&self, _decorator: &WasmDecorator) {}
 
    fn decorator_removed(&self, _decorator: &WasmDecorator) {}

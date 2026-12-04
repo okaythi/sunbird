@@ -49,14 +49,21 @@ struct Registration {
 
 static REGISTRATIONS: Mutex<Vec<Registration>> = Mutex::new(Vec::new());
 
-/// A plugin's row, which it takes down when dropped.
-pub struct Action(WasmAction);
+/// A plugin's row or hover-bar button, which it takes down when dropped.
+pub struct Action {
+   action: WasmAction,
+   hover:  bool,
+}
 
 impl Drop for Action {
    fn drop(&mut self) {
-      lock(&REGISTRATIONS).retain(|registration| registration.action.id != self.0.id);
+      lock(&REGISTRATIONS).retain(|registration| registration.action.id != self.action.id);
       if let Some(platform) = crate::platform() {
-         platform.action_removed(&self.0);
+         if self.hover {
+            platform.hover_action_removed(&self.action);
+         } else {
+            platform.action_removed(&self.action);
+         }
       }
    }
 }
@@ -92,6 +99,23 @@ impl Guest {
       tag: u32,
       action: ui::MessageAction,
    ) -> Result<Resource<Action>, ui::UiError> {
+      self.add_action_in(tag, action, false)
+   }
+
+   pub(crate) fn add_hover_action(
+      &mut self,
+      tag: u32,
+      action: ui::MessageAction,
+   ) -> Result<Resource<Action>, ui::UiError> {
+      self.add_action_in(tag, action, true)
+   }
+
+   fn add_action_in(
+      &mut self,
+      tag: u32,
+      action: ui::MessageAction,
+      hover: bool,
+   ) -> Result<Resource<Action>, ui::UiError> {
       static NEXT: AtomicU64 = AtomicU64::new(1);
       let platform = crate::platform().ok_or(ui::UiError::NotOnThisPlatform)?;
       let action = WasmAction {
@@ -106,16 +130,31 @@ impl Guest {
             .map(|child| self.choice(child))
             .collect::<Result<_, _>>()?,
       };
-      let resource = self
-         .table
-         .push(Action(action.clone()))
-         .map_err(|_| ui::UiError::Failed)?;
       lock(&REGISTRATIONS).push(Registration {
          action: action.clone(),
          session: self.session.clone(),
          tag,
       });
-      platform.action_added(&action);
+      if hover && let Err(err) = platform.hover_action_added(&action) {
+         lock(&REGISTRATIONS).retain(|registration| registration.action.id != action.id);
+         return Err(refusal(err));
+      }
+      let resource = self
+         .table
+         .push(Action {
+            action: action.clone(),
+            hover,
+         })
+         .map_err(|_| {
+            lock(&REGISTRATIONS).retain(|registration| registration.action.id != action.id);
+            if hover {
+               platform.hover_action_removed(&action);
+            }
+            ui::UiError::Failed
+         })?;
+      if !hover {
+         platform.action_added(&action);
+      }
       Ok(resource)
    }
 
