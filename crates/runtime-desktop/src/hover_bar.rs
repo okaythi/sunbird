@@ -468,6 +468,12 @@ unsafe extern "C" fn more_button_detour(
    unsafe { (syms.orig_more)(bar, show_more, ctx) }
 }
 
+enum Intercept {
+   Click(u8, u64),
+   Drop,
+   Pass,
+}
+
 unsafe extern "C" fn dispatch_msg_detour(
    handler: *const c_void,
    msg_arc: *const c_void,
@@ -489,27 +495,41 @@ unsafe extern "C" fn dispatch_msg_detour(
             let inner = msg.add(8).cast::<u64>().read_unaligned();
             if outer == syms.outer_tag && inner == syms.click_tag {
                let tag = msg.add(syms.click_action_offset).read();
-               let mid = msg.add(syms.msg_id_offset).cast::<u64>().read_unaligned();
-               (tag >= TAG_BASE).then_some((tag, mid))
+               if tag >= TAG_BASE {
+                  let mid = msg.add(syms.msg_id_offset).cast::<u64>().read_unaligned();
+                  Intercept::Click(tag, mid)
+               } else {
+                  Intercept::Pass
+               }
             } else if outer == syms.outer_tag && inner == syms.bounds_click_tag {
+               // Anchor-bounds reporting fires every paint frame for hover
+               // buttons; drop our custom tags silently without treating them
+               // as clicks.
                let tag = msg.add(syms.bounds_action_offset).read();
-               let mid = msg.add(syms.msg_id_offset).cast::<u64>().read_unaligned();
-               (tag >= TAG_BASE).then_some((tag, mid))
+               if tag >= TAG_BASE {
+                  Intercept::Drop
+               } else {
+                  Intercept::Pass
+               }
             } else {
-               None
+               Intercept::Pass
             }
          };
-         if let Some((tag, message_id)) = intercepted {
-            let action_id = BUTTONS.read().ok().and_then(|buttons| {
-               buttons
-                  .iter()
-                  .find(|button| button.tag == tag)
-                  .map(|button| button.id)
-            });
-            if let Some(action_id) = action_id {
-               let _ = click_worker().send((action_id, message_id));
-            }
-            return;
+         match intercepted {
+            Intercept::Click(tag, message_id) => {
+               let action_id = BUTTONS.read().ok().and_then(|buttons| {
+                  buttons
+                     .iter()
+                     .find(|button| button.tag == tag)
+                     .map(|button| button.id)
+               });
+               if let Some(action_id) = action_id {
+                  let _ = click_worker().send((action_id, message_id));
+               }
+               return;
+            },
+            Intercept::Drop => return,
+            Intercept::Pass => {},
          }
       }
    }
