@@ -350,11 +350,18 @@ fn vis_worker() -> &'static mpsc::Sender<u64> {
                         vis_mask |= bit;
                      }
                   }
-                  let mut cache = VIS_CACHE.write().unwrap_or_else(PoisonError::into_inner);
-                  let prev = cache.get(message_id).copied().unwrap_or((0, 0));
-                  let next = (prev.0 | eval_mask, (prev.1 & !eval_mask) | vis_mask);
-                  if next != prev {
-                     cache.insert(message_id, next);
+                  let updated = {
+                     let mut cache = VIS_CACHE.write().unwrap_or_else(PoisonError::into_inner);
+                     let prev = cache.get(message_id).copied().unwrap_or((0, 0));
+                     let next = (prev.0 | eval_mask, (prev.1 & !eval_mask) | vis_mask);
+                     if next == prev {
+                        false
+                     } else {
+                        cache.insert(message_id, next);
+                        true
+                     }
+                  };
+                  if updated {
                      changed = true;
                   }
                }
@@ -395,7 +402,7 @@ fn click_worker() -> &'static mpsc::Sender<(u64, u64)> {
 /// # Safety
 ///
 /// `ctx` is the live context pointer passed to `more_button_closure`.
-unsafe fn read_message_id(ctx: *const *const c_void) -> u64 {
+const unsafe fn read_message_id(ctx: *const *const c_void) -> u64 {
    // SAFETY: caller guarantees `ctx` is live; each intermediate pointer is
    // checked for null before dereference.
    unsafe {
